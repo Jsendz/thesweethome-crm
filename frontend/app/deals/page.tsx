@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "../../lib/AuthContext";
 import { DEAL_STAGES, DealSummary, fetchDeals } from "../../lib/deals";
+import { formatEuro } from "../../lib/offers";
 
 export default function DealsPage() {
   const { user, loading } = useAuth();
@@ -37,6 +38,7 @@ export default function DealsPage() {
               <th>Contact</th>
               <th>Property</th>
               <th>Stage</th>
+              <th>Offer</th>
               <th>Assigned agent</th>
               <th>Expected close date</th>
             </tr>
@@ -49,6 +51,11 @@ export default function DealsPage() {
                 </td>
                 <td>{deal.propertyReferenceCode}</td>
                 <td>{deal.stage}</td>
+                <td>
+                  {deal.offerStatus && deal.offerAmount != null
+                    ? `${deal.offerStatus} — ${formatEuro(deal.offerAmount)}`
+                    : null}
+                </td>
                 <td>{deal.assignedUserFullName}</td>
                 <td>{deal.expectedCloseDate}</td>
               </tr>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import DealsPage from "./page";
 import { useAuth } from "../../lib/AuthContext";
 import { fetchDeals } from "../../lib/deals";
@@ -28,6 +28,8 @@ describe("Deals pipeline list page", () => {
         stage: "QUALIFIED",
         assignedUserFullName: "Alex Agent",
         expectedCloseDate: "2026-12-15",
+        offerStatus: null,
+        offerAmount: null,
       },
     ]);
 
@@ -43,9 +45,9 @@ describe("Deals pipeline list page", () => {
 
   it("sorts the list by stage", async () => {
     (fetchDeals as jest.Mock).mockResolvedValue([
-      { id: "d1", contactName: "Closed Won Deal", propertyReferenceCode: null, stage: "CLOSED_WON", assignedUserFullName: "Alex Agent", expectedCloseDate: null },
-      { id: "d2", contactName: "Lead Deal", propertyReferenceCode: null, stage: "LEAD", assignedUserFullName: "Alex Agent", expectedCloseDate: null },
-      { id: "d3", contactName: "Qualified Deal", propertyReferenceCode: null, stage: "QUALIFIED", assignedUserFullName: "Alex Agent", expectedCloseDate: null },
+      { id: "d1", contactName: "Closed Won Deal", propertyReferenceCode: null, stage: "CLOSED_WON", assignedUserFullName: "Alex Agent", expectedCloseDate: null, offerStatus: null, offerAmount: null },
+      { id: "d2", contactName: "Lead Deal", propertyReferenceCode: null, stage: "LEAD", assignedUserFullName: "Alex Agent", expectedCloseDate: null, offerStatus: null, offerAmount: null },
+      { id: "d3", contactName: "Qualified Deal", propertyReferenceCode: null, stage: "QUALIFIED", assignedUserFullName: "Alex Agent", expectedCloseDate: null, offerStatus: null, offerAmount: null },
     ]);
 
     render(<DealsPage />);
@@ -54,6 +56,27 @@ describe("Deals pipeline list page", () => {
     const body = document.body.textContent ?? "";
     expect(body.indexOf("Lead Deal")).toBeLessThan(body.indexOf("Qualified Deal"));
     expect(body.indexOf("Qualified Deal")).toBeLessThan(body.indexOf("Closed Won Deal"));
+  });
+
+  it("shows an Offer column with status and euro amount, blank for deals without an offer", async () => {
+    (fetchDeals as jest.Mock).mockResolvedValue([
+      { id: "d1", contactName: "Countered Deal", propertyReferenceCode: "P-1", stage: "NEGOTIATION", assignedUserFullName: "Alex Agent", expectedCloseDate: null, offerStatus: "COUNTERED", offerAmount: 320000 },
+      { id: "d2", contactName: "No Offer Deal", propertyReferenceCode: null, stage: "LEAD", assignedUserFullName: "Alex Agent", expectedCloseDate: null, offerStatus: null, offerAmount: null },
+    ]);
+
+    render(<DealsPage />);
+    await waitFor(() => expect(screen.getByText("Countered Deal")).toBeInTheDocument());
+
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    const offerColumn = headers.indexOf("Offer");
+    expect(offerColumn).toBeGreaterThan(headers.indexOf("Stage"));
+    const cellIn = (name: string) =>
+      within(screen.getByText(name).closest("tr")!).getAllByRole("cell")[offerColumn];
+
+    expect(cellIn("Countered Deal")).toHaveTextContent("COUNTERED");
+    expect(cellIn("Countered Deal")).toHaveTextContent("€");
+    expect(cellIn("Countered Deal").textContent?.replace(/\D/g, "")).toBe("320000");
+    expect(cellIn("No Offer Deal")).toHaveTextContent(/^$/);
   });
 
   it("shows an empty state when there are no deals yet", async () => {
