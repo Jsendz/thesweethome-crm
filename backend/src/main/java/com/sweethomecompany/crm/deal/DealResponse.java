@@ -1,9 +1,11 @@
 package com.sweethomecompany.crm.deal;
 
 import com.sweethomecompany.crm.contact.Contact;
+import com.sweethomecompany.crm.offer.Offer;
 import com.sweethomecompany.crm.property.Property;
 import com.sweethomecompany.crm.user.AppUser;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
@@ -23,11 +25,16 @@ public record DealResponse(
         Instant coldMarkedAt,
         LocalDate expectedCloseDate,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        String offerStatus,
+        BigDecimal offerAmount) {
 
     // property may be null (propertyId is optional on a deal); contact and
-    // assignedUser are never null - a deal always has both.
-    public static DealResponse from(Deal deal, Contact contact, Property property, AppUser assignedUser) {
+    // assignedUser are never null - a deal always has both. offerOrNull is
+    // the deal's single current offer, if one has been logged; it backs the
+    // Deals list's Offer column.
+    public static DealResponse from(Deal deal, Contact contact, Property property, AppUser assignedUser,
+                                    Offer offerOrNull) {
         return new DealResponse(
                 deal.getId(),
                 deal.getContactId(),
@@ -43,6 +50,8 @@ public record DealResponse(
                 deal.getColdMarkedAt(),
                 deal.getExpectedCloseDate(),
                 deal.getCreatedAt(),
-                deal.getUpdatedAt());
+                deal.getUpdatedAt(),
+                offerOrNull != null ? offerOrNull.getStatus().name() : null,
+                offerOrNull != null ? offerOrNull.getAmount() : null);
     }
 }

@@ -6,6 +6,8 @@ import com.sweethomecompany.crm.audit.AuditAction;
 import com.sweethomecompany.crm.audit.AuditLogService;
 import com.sweethomecompany.crm.contact.Contact;
 import com.sweethomecompany.crm.contact.ContactRepository;
+import com.sweethomecompany.crm.offer.Offer;
+import com.sweethomecompany.crm.offer.OfferRepository;
 import com.sweethomecompany.crm.property.Property;
 import com.sweethomecompany.crm.property.PropertyRepository;
 import com.sweethomecompany.crm.security.AppUserPrincipal;
@@ -37,6 +39,7 @@ public class DealController {
     private final PropertyRepository propertyRepository;
     private final AppUserRepository appUserRepository;
     private final ActivityRepository activityRepository;
+    private final OfferRepository offerRepository;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
     private final UUID defaultAgencyId;
@@ -47,6 +50,7 @@ public class DealController {
             PropertyRepository propertyRepository,
             AppUserRepository appUserRepository,
             ActivityRepository activityRepository,
+            OfferRepository offerRepository,
             AuditLogService auditLogService,
             ObjectMapper objectMapper,
             @Value("${app.default-agency-id}") UUID defaultAgencyId) {
@@ -55,6 +59,7 @@ public class DealController {
         this.propertyRepository = propertyRepository;
         this.appUserRepository = appUserRepository;
         this.activityRepository = activityRepository;
+        this.offerRepository = offerRepository;
         this.auditLogService = auditLogService;
         this.objectMapper = objectMapper;
         this.defaultAgencyId = defaultAgencyId;
@@ -94,7 +99,8 @@ public class DealController {
 
         auditLogService.log(defaultAgencyId, actor.getId(), AuditAction.CREATE, "DEAL", saved.getId(), null);
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(DealResponse.from(saved, contact, property, assignedUser));
+        // A brand-new deal never has an offer yet.
+        return ResponseEntity.status(HttpStatus.CREATED).body(DealResponse.from(saved, contact, property, assignedUser, null));
     }
 
     @GetMapping
@@ -250,7 +256,9 @@ public class DealController {
                 : null;
         AppUser assignedUser = appUserRepository.findById(deal.getAssignedUserId())
                 .orElseThrow(() -> new IllegalStateException("Deal " + deal.getId() + " references a missing assigned user"));
-        return DealResponse.from(deal, contact, property, assignedUser);
+        // One more lookup per row - the same N+1 pattern accepted in Phase 4.
+        Offer offer = offerRepository.findByDealId(deal.getId()).orElse(null);
+        return DealResponse.from(deal, contact, property, assignedUser, offer);
     }
 
     private static Object str(Object value) {

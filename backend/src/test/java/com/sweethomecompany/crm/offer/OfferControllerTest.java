@@ -62,7 +62,7 @@ class OfferControllerTest {
             "Offer-WithdrawNo", "Offer-RejectOk", "Offer-WithdrawOk", "Offer-ExitFromAccepted",
             "Offer-ExitFromCompleted", "Offer-ResubmitRejected", "Offer-ResubmitWithdrawn", "Offer-ResubmitDate",
             "Offer-ReReject", "Offer-AuditUpdate", "Offer-PatchMissing", "Offer-ResubmitCounter",
-            "Offer-ResubmitCounterNo");
+            "Offer-ResubmitCounterNo", "Offer-DealSummary", "Offer-DealNoOffer");
 
     private static final List<String> TEST_PROPERTY_CODES = List.of("OFFER-P-1");
 
@@ -649,6 +649,50 @@ class OfferControllerTest {
         JsonNode amountChange = detail(rows.get(0)).path("amount");
         assertThat(amountChange.path("from").decimalValue()).isEqualByComparingTo(new BigDecimal("320000"));
         assertThat(amountChange.path("to").decimalValue()).isEqualByComparingTo(new BigDecimal("330000"));
+    }
+
+    // ----------------------------------------------------- deal offer summary
+
+    private JsonNode json(ResponseEntity<String> response) {
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        try {
+            return objectMapper.readTree(response.getBody());
+        } catch (Exception e) {
+            throw new AssertionError("Unparseable body: " + response.getBody(), e);
+        }
+    }
+
+    private JsonNode listEntry(Session session, String dealId) {
+        for (JsonNode node : json(http.get(session, "/api/deals"))) {
+            if (dealId.equals(node.path("id").asText())) {
+                return node;
+            }
+        }
+        throw new AssertionError("Deal " + dealId + " missing from GET /api/deals");
+    }
+
+    @Test
+    void dealDetailAndListIncludeTheOfferSummary() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-DealSummary");
+
+        for (JsonNode node : List.of(json(http.get(admin, "/api/deals/" + dealId)), listEntry(admin, dealId))) {
+            assertThat(node.path("offerStatus").asText()).isEqualTo("SUBMITTED");
+            assertThat(node.path("offerAmount").decimalValue()).isEqualByComparingTo(new BigDecimal("320000"));
+        }
+    }
+
+    @Test
+    void aDealWithoutAnOfferHasNullOfferFields() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithProperty(admin, "Offer-DealNoOffer");
+
+        for (JsonNode node : List.of(json(http.get(admin, "/api/deals/" + dealId)), listEntry(admin, dealId))) {
+            assertThat(node.has("offerStatus")).isTrue();
+            assertThat(node.get("offerStatus").isNull()).isTrue();
+            assertThat(node.has("offerAmount")).isTrue();
+            assertThat(node.get("offerAmount").isNull()).isTrue();
+        }
     }
 
     @Test
