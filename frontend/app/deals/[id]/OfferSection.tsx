@@ -136,9 +136,15 @@ function UpdateOfferForm({
   onSaved: (offer: Offer) => void;
   onError: (message: string) => void;
 }) {
+  // A REJECTED/WITHDRAWN offer's counter is dead: the backend clears it on
+  // resubmission, so it is never offered back as an editable value.
+  const offerIsExit = EXIT_STATUSES.includes(offer.status);
+  const liveCounter = offerIsExit ? null : offer.counterAmount;
+
   const [status, setStatus] = useState<OfferStatus>(offer.status);
   const [amount, setAmount] = useState(String(offer.amount));
-  const [counterAmount, setCounterAmount] = useState(offer.counterAmount != null ? String(offer.counterAmount) : "");
+  const [submittedDate, setSubmittedDate] = useState(offer.submittedDate);
+  const [counterAmount, setCounterAmount] = useState(liveCounter != null ? String(liveCounter) : "");
   const [notaryDate, setNotaryDate] = useState(offer.notaryDate ?? "");
   const [statusReason, setStatusReason] = useState(offer.statusReason ?? "");
   const [conditions, setConditions] = useState(offer.conditions ?? "");
@@ -147,7 +153,7 @@ function UpdateOfferForm({
   const exitSelected = EXIT_STATUSES.includes(status);
   // The backend refuses REJECTED/WITHDRAWN once the offer is ACCEPTED or later.
   const exitsLocked = ACCEPTED_OR_LATER.includes(offer.status);
-  const showCounter = status === "COUNTERED" || offer.counterAmount != null;
+  const showCounter = status === "COUNTERED" || liveCounter != null;
   const showNotaryDate = status === "NOTARY_SCHEDULED" || offer.notaryDate != null;
 
   async function handleSubmit(event: React.FormEvent) {
@@ -156,9 +162,10 @@ function UpdateOfferForm({
     const input: UpdateOfferInput = {};
     if (status !== offer.status) input.status = status;
     if (amount !== "" && Number(amount) !== offer.amount) input.amount = Number(amount);
-    if (counterAmount !== "" && Number(counterAmount) !== offer.counterAmount) {
+    if (counterAmount !== "" && Number(counterAmount) !== liveCounter) {
       input.counterAmount = Number(counterAmount);
     }
+    if (submittedDate !== "" && submittedDate !== offer.submittedDate) input.submittedDate = submittedDate;
     if (notaryDate !== "" && notaryDate !== offer.notaryDate) input.notaryDate = notaryDate;
     if (exitSelected && (status !== offer.status || statusReason !== (offer.statusReason ?? ""))) {
       // The backend only reads a reason alongside an exit status, so a
@@ -202,6 +209,14 @@ function UpdateOfferForm({
         required
         value={amount}
         onChange={(event) => setAmount(event.target.value)}
+      />
+
+      <label htmlFor="updateSubmittedDate">Submitted date</label>
+      <input
+        id="updateSubmittedDate"
+        type="date"
+        value={submittedDate}
+        onChange={(event) => setSubmittedDate(event.target.value)}
       />
 
       {showCounter && (

@@ -293,6 +293,39 @@ describe("OfferSection", () => {
         expect(updateOffer).toHaveBeenCalledWith("d1", { status: "REJECTED", statusReason: "second" }));
     });
 
+    // Final review (Important 1): the backend clears a dead offer's counter on
+    // resubmission, so the form must not present it as the value to keep.
+    it("resubmitting a REJECTED offer straight to COUNTERED asks for a fresh counter instead of reusing the stale one", async () => {
+      const rejected = { ...BASE_OFFER, status: "REJECTED" as const, statusReason: "No", counterAmount: 340000 };
+      (updateOffer as jest.Mock).mockResolvedValue({ ...rejected, status: "COUNTERED", statusReason: null, counterAmount: 345000 });
+      await renderWithOffer(rejected);
+      expect(document.getElementById("counterAmount")).toBeNull();
+
+      selectStatus("COUNTERED");
+      const counter = document.getElementById("counterAmount");
+      expect(counter).toHaveValue(null);
+      expect(counter).toBeRequired();
+      fireEvent.change(counter!, { target: { value: "345000" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(updateOffer).toHaveBeenCalledWith("d1", { status: "COUNTERED", counterAmount: 345000 }));
+    });
+
+    // Final review (Important 2): spec §7 - the update form holds every
+    // editable field, including the submitted date.
+    it("lets the submitted date be corrected, sending it only when changed", async () => {
+      (updateOffer as jest.Mock).mockResolvedValue({ ...BASE_OFFER, submittedDate: "2026-11-28" });
+      await renderWithOffer(BASE_OFFER);
+
+      const date = document.getElementById("updateSubmittedDate");
+      expect(date).toHaveValue("2026-12-01");
+      fireEvent.change(date!, { target: { value: "2026-11-28" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() => expect(updateOffer).toHaveBeenCalledWith("d1", { submittedDate: "2026-11-28" }));
+    });
+
     it("shows the backend's 409 message when updateOffer rejects", async () => {
       (updateOffer as jest.Mock).mockRejectedValue(new Error("An accepted offer can't be rejected or withdrawn"));
       const onOfferSaved = await renderWithOffer(BASE_OFFER);
