@@ -1,5 +1,7 @@
 package com.sweethomecompany.crm.offer;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sweethomecompany.crm.audit.AuditAction;
 import com.sweethomecompany.crm.audit.AuditLogService;
 import com.sweethomecompany.crm.deal.Deal;
@@ -22,6 +24,9 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -43,6 +48,7 @@ public class OfferController {
     private final AppUserRepository appUserRepository;
     private final OfferStageSync offerStageSync;
     private final AuditLogService auditLogService;
+    private final ObjectMapper objectMapper;
     private final Clock clock;
     private final UUID defaultAgencyId;
 
@@ -53,8 +59,10 @@ public class OfferController {
             AppUserRepository appUserRepository,
             OfferStageSync offerStageSync,
             AuditLogService auditLogService,
+            ObjectMapper objectMapper,
             Clock clock,
             @Value("${app.default-agency-id}") UUID defaultAgencyId) {
+        this.objectMapper = objectMapper;
         this.offerRepository = offerRepository;
         this.dealRepository = dealRepository;
         this.propertyRepository = propertyRepository;
@@ -111,6 +119,119 @@ public class OfferController {
         offerStageSync.apply(deal, OfferStatus.SUBMITTED, actor.getId());
 
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(saved, deal));
+    }
+
+    /**
+     * PATCH semantics: an omitted field is left unchanged. Every rule is
+     * checked against the offer as it would be after the request, before
+     * anything is mutated (Phase 5 design §5).
+     */
+    @PatchMapping
+    @Transactional
+    public OfferResponse update(
+            @PathVariable UUID dealId,
+            @RequestBody UpdateOfferRequest request,
+            @AuthenticationPrincipal AppUserPrincipal actor) {
+        Deal deal = findDeal(dealId);
+        Offer offer = offerRepository.findByDealId(deal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "This deal has no offer"));
+
+        OfferStatus oldStatus = offer.getStatus();
+        OfferStatus requestedStatus = request.status();
+        OfferStatus newStatus = requestedStatus != null ? requestedStatus : oldStatus;
+        boolean enteringExit = requestedStatus != null && requestedStatus.isExit();
+        // Out of REJECTED/WITHDRAWN into any live status: the old reason and
+        // the seller's old counter no longer apply. Cleared first, so values
+        // sent in this same request (e.g. a fresh counter) still win.
+        boolean resubmission = oldStatus.isExit() && requestedStatus != null && !requestedStatus.isExit();
+
+        if (request.amount() != null && !isPositive(request.amount())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Offer amount must be greater than zero");
+        }
+        if (request.counterAmount() != null && !isPositive(request.counterAmount())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Counter amount must be greater than zero");
+        }
+        if (enteringExit && oldStatus.isAcceptedOrLater()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "An accepted offer can't be rejected or withdrawn");
+        }
+        if (enteringExit && (request.statusReason() == null || request.statusReason().isBlank())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "A reason is required to mark an offer as " + requestedStatus);
+        }
+
+        BigDecimal newAmount = request.amount() != null ? request.amount() : offer.getAmount();
+        BigDecimal newCounter = request.counterAmount() != null
+                ? request.counterAmount()
+                : (resubmission ? null : offer.getCounterAmount());
+        String newReason = enteringExit ? request.statusReason() : (resubmission ? null : offer.getStatusReason());
+        LocalDate newSubmittedDate = request.submittedDate() != null
+                ? request.submittedDate()
+                : (resubmission ? LocalDate.now(clock) : offer.getSubmittedDate());
+        LocalDate newNotaryDate = request.notaryDate() != null ? request.notaryDate() : offer.getNotaryDate();
+        String newConditions = request.conditions() != null ? request.conditions() : offer.getConditions();
+        String newNotes = request.notes() != null ? request.notes() : offer.getNotes();
+
+        if (requestedStatus == OfferStatus.NOTARY_SCHEDULED && newNotaryDate == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A notary date is required to schedule the notary");
+        }
+        if (requestedStatus == OfferStatus.COUNTERED && newCounter == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A counter amount is required to mark an offer as countered");
+        }
+
+        Map<String, Object> changes = new LinkedHashMap<>();
+        record(changes, "amount", offer.getAmount(), newAmount);
+        record(changes, "counterAmount", offer.getCounterAmount(), newCounter);
+        record(changes, "status", oldStatus, newStatus);
+        record(changes, "statusReason", offer.getStatusReason(), newReason);
+        record(changes, "submittedDate", offer.getSubmittedDate(), newSubmittedDate);
+        record(changes, "notaryDate", offer.getNotaryDate(), newNotaryDate);
+        record(changes, "conditions", offer.getConditions(), newConditions);
+        record(changes, "notes", offer.getNotes(), newNotes);
+
+        offer.setAmount(newAmount);
+        offer.setCounterAmount(newCounter);
+        offer.setStatus(newStatus);
+        offer.setStatusReason(newReason);
+        offer.setSubmittedDate(newSubmittedDate);
+        offer.setNotaryDate(newNotaryDate);
+        offer.setConditions(newConditions);
+        offer.setNotes(newNotes);
+        offer.setUpdatedAt(Instant.now());
+        Offer saved = offerRepository.save(offer);
+
+        if (!changes.isEmpty()) {
+            auditLogService.log(defaultAgencyId, actor.getId(), AuditAction.UPDATE, "OFFER", saved.getId(), toJson(changes));
+        }
+        if (newStatus != oldStatus) {
+            offerStageSync.apply(deal, newStatus, actor.getId());
+        }
+
+        return toResponse(saved, deal);
+    }
+
+    /**
+     * Records {"from","to"} when the value actually changes. BigDecimal is
+     * compared by value: 320000.00 read back from numeric(14,2) is the same
+     * amount as a request's 320000.
+     */
+    private static void record(Map<String, Object> changes, String field, Object from, Object to) {
+        boolean same = (from instanceof BigDecimal a && to instanceof BigDecimal b)
+                ? a.compareTo(b) == 0
+                : Objects.equals(from, to);
+        if (!same) {
+            Map<String, Object> change = new LinkedHashMap<>();
+            change.put("from", from == null ? "null" : from);
+            change.put("to", to == null ? "null" : to);
+            changes.put(field, change);
+        }
+    }
+
+    private String toJson(Map<String, Object> changes) {
+        try {
+            return objectMapper.writeValueAsString(changes);
+        } catch (JsonProcessingException e) {
+            return null;
+        }
     }
 
     /**

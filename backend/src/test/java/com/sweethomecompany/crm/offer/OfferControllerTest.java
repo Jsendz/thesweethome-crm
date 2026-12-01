@@ -56,7 +56,13 @@ class OfferControllerTest {
 
     private static final List<String> TEST_CONTACT_LAST_NAMES = List.of(
             "Offer-Create", "Offer-ExplicitDate", "Offer-Second", "Offer-Race", "Offer-NoProperty",
-            "Offer-BadAmount", "Offer-Cold", "Offer-Get", "Offer-Agent");
+            "Offer-BadAmount", "Offer-Cold", "Offer-Get", "Offer-Agent",
+            "Offer-AmountOnly", "Offer-CounterNo", "Offer-CounterOk", "Offer-Accepted", "Offer-UnderCond",
+            "Offer-NotaryNo", "Offer-NotaryOk", "Offer-NotaryExisting", "Offer-Completed", "Offer-RejectNo",
+            "Offer-WithdrawNo", "Offer-RejectOk", "Offer-WithdrawOk", "Offer-ExitFromAccepted",
+            "Offer-ExitFromCompleted", "Offer-ResubmitRejected", "Offer-ResubmitWithdrawn", "Offer-ResubmitDate",
+            "Offer-ReReject", "Offer-AuditUpdate", "Offer-PatchMissing", "Offer-ResubmitCounter",
+            "Offer-ResubmitCounterNo");
 
     private static final List<String> TEST_PROPERTY_CODES = List.of("OFFER-P-1");
 
@@ -281,5 +287,378 @@ class OfferControllerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
         assertThat(deal(dealId).getStage()).isEqualTo(DealStage.OFFER_MADE);
+    }
+
+    // ---------------------------------------------------------------- update
+
+    /** A deal with a property and a freshly created 320000 SUBMITTED offer. */
+    private String dealWithOffer(Session session, String lastName) {
+        String dealId = dealWithProperty(session, lastName);
+        ResponseEntity<String> created = http.post(session, offerUrl(dealId), """
+            {"amount":320000}""");
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        return dealId;
+    }
+
+    private ResponseEntity<String> patchOffer(Session session, String dealId, String json) {
+        return http.patch(session, offerUrl(dealId), json);
+    }
+
+    private void patchOk(Session session, String dealId, String json) {
+        assertThat(patchOffer(session, dealId, json).getStatusCode()).as(json).isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void updatingOnlyTheAmountSavesItWithoutTouchingTheDealStage() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-AmountOnly");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"amount":330000}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(offerFor(dealId).getAmount()).isEqualByComparingTo(new BigDecimal("330000"));
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.OFFER_MADE);
+        assertThat(offerTriggeredDealRows(dealId)).hasSize(1);
+    }
+
+    @Test
+    void counteredWithoutACounterAmountReturns400() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-CounterNo");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"status":"COUNTERED"}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.SUBMITTED);
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.OFFER_MADE);
+    }
+
+    @Test
+    void counteredWithACounterAmountSavesItAndMovesTheDealToNegotiation() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-CounterOk");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":340000}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.COUNTERED);
+        assertThat(offer.getCounterAmount()).isEqualByComparingTo(new BigDecimal("340000"));
+        assertThat(offer.getAmount()).isEqualByComparingTo(new BigDecimal("320000"));
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.NEGOTIATION);
+    }
+
+    @Test
+    void acceptedMovesTheDealToUnderContract() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-Accepted");
+
+        patchOk(admin, dealId, """
+            {"status":"ACCEPTED"}""");
+
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.UNDER_CONTRACT);
+    }
+
+    @Test
+    void underConditionsMovesTheDealToUnderContract() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-UnderCond");
+
+        patchOk(admin, dealId, """
+            {"status":"UNDER_CONDITIONS","conditions":"Subject to mortgage approval"}""");
+
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.UNDER_CONTRACT);
+        assertThat(offerFor(dealId).getConditions()).isEqualTo("Subject to mortgage approval");
+    }
+
+    @Test
+    void notaryScheduledWithoutANotaryDateReturns400() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-NotaryNo");
+        patchOk(admin, dealId, """
+            {"status":"ACCEPTED"}""");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"status":"NOTARY_SCHEDULED"}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.ACCEPTED);
+    }
+
+    @Test
+    void notaryScheduledWithANotaryDateSucceedsAndKeepsUnderContract() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-NotaryOk");
+        patchOk(admin, dealId, """
+            {"status":"ACCEPTED"}""");
+        int dealRowsBefore = offerTriggeredDealRows(dealId).size();
+
+        patchOk(admin, dealId, """
+            {"status":"NOTARY_SCHEDULED","notaryDate":"2027-01-15"}""");
+
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.NOTARY_SCHEDULED);
+        assertThat(offer.getNotaryDate()).isEqualTo(LocalDate.of(2027, 1, 15));
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.UNDER_CONTRACT);
+        // ACCEPTED and NOTARY_SCHEDULED map to the same stage: no second automatic move.
+        assertThat(offerTriggeredDealRows(dealId)).hasSize(dealRowsBefore);
+    }
+
+    @Test
+    void notaryScheduledSucceedsWhenTheOfferAlreadyHasANotaryDate() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-NotaryExisting");
+        patchOk(admin, dealId, """
+            {"notaryDate":"2027-02-01"}""");
+
+        patchOk(admin, dealId, """
+            {"status":"NOTARY_SCHEDULED"}""");
+
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.NOTARY_SCHEDULED);
+        assertThat(offerFor(dealId).getNotaryDate()).isEqualTo(LocalDate.of(2027, 2, 1));
+    }
+
+    @Test
+    void completedMovesTheDealToClosedWon() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-Completed");
+
+        patchOk(admin, dealId, """
+            {"status":"COMPLETED"}""");
+
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.CLOSED_WON);
+    }
+
+    @Test
+    void rejectedWithoutAReasonReturns400() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-RejectNo");
+
+        for (String body : List.of("{\"status\":\"REJECTED\"}", "{\"status\":\"REJECTED\",\"statusReason\":\"   \"}")) {
+            assertThat(patchOffer(admin, dealId, body).getStatusCode()).as(body).isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.SUBMITTED);
+    }
+
+    @Test
+    void withdrawnWithoutAReasonReturns400() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-WithdrawNo");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"status":"WITHDRAWN"}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.SUBMITTED);
+    }
+
+    @Test
+    void rejectedWithAReasonSavesItAndLeavesTheDealStageUnchanged() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-RejectOk");
+        patchOk(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":340000}""");
+
+        patchOk(admin, dealId, """
+            {"status":"REJECTED","statusReason":"Offer-test financing fell through"}""");
+
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.REJECTED);
+        assertThat(offer.getStatusReason()).isEqualTo("Offer-test financing fell through");
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.NEGOTIATION);
+    }
+
+    @Test
+    void withdrawnWithAReasonSavesItAndLeavesTheDealStageUnchanged() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-WithdrawOk");
+
+        patchOk(admin, dealId, """
+            {"status":"WITHDRAWN","statusReason":"Offer-test buyer backed out"}""");
+
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.WITHDRAWN);
+        assertThat(offer.getStatusReason()).isEqualTo("Offer-test buyer backed out");
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.OFFER_MADE);
+    }
+
+    @Test
+    void rejectedOrWithdrawnFromAcceptedReturns409() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ExitFromAccepted");
+        patchOk(admin, dealId, """
+            {"status":"ACCEPTED"}""");
+
+        for (String exit : List.of("REJECTED", "WITHDRAWN")) {
+            ResponseEntity<String> response = patchOffer(admin, dealId, """
+                {"status":"%s","statusReason":"Offer-test too late"}""".formatted(exit));
+            assertThat(response.getStatusCode()).as(exit).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(response.getBody()).contains("An accepted offer can't be rejected or withdrawn");
+        }
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.ACCEPTED);
+        assertThat(offerFor(dealId).getStatusReason()).isNull();
+    }
+
+    @Test
+    void rejectedFromCompletedReturns409() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ExitFromCompleted");
+        patchOk(admin, dealId, """
+            {"status":"COMPLETED"}""");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"status":"REJECTED","statusReason":"Offer-test too late"}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.COMPLETED);
+    }
+
+    @Test
+    void resubmittingARejectedOfferClearsReasonAndCounterAndMovesTheDealToOfferMade() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ResubmitRejected");
+        patchOk(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":340000,"submittedDate":"2026-11-01"}""");
+        patchOk(admin, dealId, """
+            {"status":"REJECTED","statusReason":"Offer-test seller refused"}""");
+
+        patchOk(admin, dealId, """
+            {"status":"SUBMITTED","amount":335000}""");
+
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.SUBMITTED);
+        assertThat(offer.getStatusReason()).isNull();
+        assertThat(offer.getCounterAmount()).isNull();
+        assertThat(offer.getAmount()).isEqualByComparingTo(new BigDecimal("335000"));
+        assertThat(offer.getSubmittedDate()).isEqualTo(LocalDate.now(ZoneId.of("Europe/Andorra")));
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.OFFER_MADE);
+    }
+
+    @Test
+    void resubmittingAWithdrawnOfferBehavesTheSame() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ResubmitWithdrawn");
+        patchOk(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":340000,"submittedDate":"2026-11-01"}""");
+        patchOk(admin, dealId, """
+            {"status":"WITHDRAWN","statusReason":"Offer-test buyer paused"}""");
+
+        patchOk(admin, dealId, """
+            {"status":"SUBMITTED","amount":336000}""");
+
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.SUBMITTED);
+        assertThat(offer.getStatusReason()).isNull();
+        assertThat(offer.getCounterAmount()).isNull();
+        assertThat(offer.getAmount()).isEqualByComparingTo(new BigDecimal("336000"));
+        assertThat(offer.getSubmittedDate()).isEqualTo(LocalDate.now(ZoneId.of("Europe/Andorra")));
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.OFFER_MADE);
+    }
+
+    @Test
+    void resubmittingWithAnExplicitSubmittedDateUsesIt() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ResubmitDate");
+        patchOk(admin, dealId, """
+            {"status":"REJECTED","statusReason":"Offer-test seller refused"}""");
+
+        patchOk(admin, dealId, """
+            {"status":"SUBMITTED","amount":335000,"submittedDate":"2026-11-28"}""");
+
+        assertThat(offerFor(dealId).getSubmittedDate()).isEqualTo(LocalDate.of(2026, 11, 28));
+    }
+
+    // Ledger ruling (Task 2): resubmission clears the old counter *before*
+    // applying the request, so a fresh counter sent with it is kept.
+    @Test
+    void resubmittingStraightToCounteredKeepsTheCounterSentInTheSameRequest() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ResubmitCounter");
+        patchOk(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":340000}""");
+        patchOk(admin, dealId, """
+            {"status":"REJECTED","statusReason":"Offer-test seller refused"}""");
+
+        patchOk(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":345000}""");
+
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.COUNTERED);
+        assertThat(offer.getCounterAmount()).isEqualByComparingTo(new BigDecimal("345000"));
+        assertThat(offer.getStatusReason()).isNull();
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.NEGOTIATION);
+    }
+
+    @Test
+    void resubmittingStraightToCounteredWithoutAFreshCounterReturns400() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ResubmitCounterNo");
+        patchOk(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":340000}""");
+        patchOk(admin, dealId, """
+            {"status":"REJECTED","statusReason":"Offer-test seller refused"}""");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"status":"COUNTERED"}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(offerFor(dealId).getStatus()).isEqualTo(OfferStatus.REJECTED);
+    }
+
+    @Test
+    void resendingRejectedWithANewReasonUpdatesTheReasonOnly() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-ReReject");
+        patchOk(admin, dealId, """
+            {"status":"COUNTERED","counterAmount":340000,"submittedDate":"2026-11-01"}""");
+        patchOk(admin, dealId, """
+            {"status":"REJECTED","statusReason":"first"}""");
+        int dealRowsBefore = offerTriggeredDealRows(dealId).size();
+
+        patchOk(admin, dealId, """
+            {"status":"REJECTED","statusReason":"second"}""");
+
+        Offer offer = offerFor(dealId);
+        assertThat(offer.getStatus()).isEqualTo(OfferStatus.REJECTED);
+        assertThat(offer.getStatusReason()).isEqualTo("second");
+        // Not a resubmission: the counter and submitted date are untouched.
+        assertThat(offer.getCounterAmount()).isEqualByComparingTo(new BigDecimal("340000"));
+        assertThat(offer.getSubmittedDate()).isEqualTo(LocalDate.of(2026, 11, 1));
+        assertThat(deal(dealId).getStage()).isEqualTo(DealStage.NEGOTIATION);
+        assertThat(offerTriggeredDealRows(dealId)).hasSize(dealRowsBefore);
+    }
+
+    @Test
+    void anUpdateWritesAnOfferUpdateAuditRowWithTheChangedFields() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithOffer(admin, "Offer-AuditUpdate");
+        UUID offerId = offerFor(dealId).getId();
+
+        patchOk(admin, dealId, """
+            {"amount":330000}""");
+
+        List<AuditLog> rows = auditLogRepository.findAll().stream()
+                .filter(row -> row.getAction() == AuditAction.UPDATE
+                        && "OFFER".equals(row.getEntityType())
+                        && row.getEntityId().equals(offerId))
+                .toList();
+        assertThat(rows).hasSize(1);
+        JsonNode amountChange = detail(rows.get(0)).path("amount");
+        assertThat(amountChange.path("from").decimalValue()).isEqualByComparingTo(new BigDecimal("320000"));
+        assertThat(amountChange.path("to").decimalValue()).isEqualByComparingTo(new BigDecimal("330000"));
+    }
+
+    @Test
+    void updatingANonexistentOfferReturns404() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithProperty(admin, "Offer-PatchMissing");
+
+        ResponseEntity<String> response = patchOffer(admin, dealId, """
+            {"amount":330000}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
     }
 }

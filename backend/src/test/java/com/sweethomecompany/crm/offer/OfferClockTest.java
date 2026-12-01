@@ -91,4 +91,22 @@ class OfferClockTest {
         assertThat(offerRepository.findByDealId(UUID.fromString(dealId)).orElseThrow().getSubmittedDate())
                 .isEqualTo(LocalDate.of(2026, 12, 2));
     }
+
+    @Test
+    void resubmissionWithoutSubmittedDateUsesTheAndorraDateNotUtc() {
+        Session admin = http.loginAsAdmin();
+        String dealId = dealWithProperty(admin, "Offer-ClockResubmit");
+        String offerUrl = "/api/deals/" + dealId + "/offer";
+        http.post(admin, offerUrl, """
+            {"amount":320000,"submittedDate":"2026-11-01"}""");
+        http.patch(admin, offerUrl, """
+            {"status":"REJECTED","statusReason":"Offer-test seller refused"}""");
+
+        ResponseEntity<String> response = http.patch(admin, offerUrl, """
+            {"status":"SUBMITTED","amount":335000}""");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(offerRepository.findByDealId(UUID.fromString(dealId)).orElseThrow().getSubmittedDate())
+                .isEqualTo(LocalDate.of(2026, 12, 2));
+    }
 }
