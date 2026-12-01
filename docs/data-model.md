@@ -150,8 +150,10 @@ so a deal has at most one offer at any time.
 | agency_id | uuid, FK | |
 | deal_id | uuid, FK, **unique** | one current offer per deal |
 | amount | numeric | |
+| counter_amount | numeric, nullable | seller's counter, set when COUNTERED |
 | currency | text | default EUR |
 | status | enum | SUBMITTED, COUNTERED, ACCEPTED, UNDER_CONDITIONS, NOTARY_SCHEDULED, COMPLETED, REJECTED, WITHDRAWN |
+| status_reason | text, nullable | required for REJECTED/WITHDRAWN; cleared on resubmission |
 | submitted_date | date | |
 | notary_date | date, nullable | set once NOTARY_SCHEDULED |
 | conditions | text, nullable | financing contingency, etc. |
