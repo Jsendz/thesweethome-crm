@@ -1,6 +1,7 @@
 import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import DealDetailView from "./DealDetailView";
 import { fetchDeal, fetchActivities, updateDeal, logActivity } from "../../../lib/deals";
+import { createOffer, fetchOffer } from "../../../lib/offers";
 
 jest.mock("../../../lib/deals", () => ({
   ...jest.requireActual("../../../lib/deals"),
@@ -8,6 +9,13 @@ jest.mock("../../../lib/deals", () => ({
   fetchActivities: jest.fn(),
   updateDeal: jest.fn(),
   logActivity: jest.fn(),
+}));
+
+jest.mock("../../../lib/offers", () => ({
+  ...jest.requireActual("../../../lib/offers"),
+  fetchOffer: jest.fn(),
+  createOffer: jest.fn(),
+  updateOffer: jest.fn(),
 }));
 
 const BASE_DEAL = {
@@ -26,6 +34,8 @@ const BASE_DEAL = {
   expectedCloseDate: "2026-12-15",
   createdAt: "2026-11-26T10:00:00Z",
   updatedAt: "2026-11-26T10:00:00Z",
+  offerStatus: null,
+  offerAmount: null,
 };
 
 describe("Deal detail view", () => {
@@ -33,6 +43,40 @@ describe("Deal detail view", () => {
     jest.clearAllMocks();
     (fetchDeal as jest.Mock).mockResolvedValue(BASE_DEAL);
     (fetchActivities as jest.Mock).mockResolvedValue([]);
+    (fetchOffer as jest.Mock).mockResolvedValue(null);
+  });
+
+  it("refetches the deal after logging an offer so the stage select shows OFFER_MADE", async () => {
+    (fetchDeal as jest.Mock)
+      .mockResolvedValueOnce(BASE_DEAL)
+      .mockResolvedValueOnce({ ...BASE_DEAL, stage: "OFFER_MADE", offerStatus: "SUBMITTED", offerAmount: 320000 });
+    (createOffer as jest.Mock).mockResolvedValue({
+      id: "o1",
+      dealId: "d1",
+      amount: 320000,
+      counterAmount: null,
+      currency: "EUR",
+      status: "SUBMITTED",
+      statusReason: null,
+      submittedDate: "2026-12-01",
+      notaryDate: null,
+      conditions: null,
+      notes: null,
+      createdByUserId: "u1",
+      createdByUserFullName: "Alex Agent",
+      propertyAskingPrice: 350000,
+      createdAt: "2026-12-01T10:00:00Z",
+      updatedAt: "2026-12-01T10:00:00Z",
+    });
+    render(<DealDetailView id="d1" />);
+    await screen.findByText("No offer yet.");
+    expect(screen.getByLabelText(/stage/i)).toHaveValue("LEAD");
+
+    fireEvent.change(screen.getByLabelText(/offer amount/i), { target: { value: "320000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Log offer" }));
+
+    await waitFor(() => expect(screen.getByLabelText(/stage/i)).toHaveValue("OFFER_MADE"));
+    expect(fetchDeal).toHaveBeenCalledTimes(2);
   });
 
   it("renders the deal's fields and an Edit link to /deals/{id}/edit", async () => {
@@ -186,7 +230,7 @@ describe("Deal detail view", () => {
     await waitFor(() => expect(screen.getByText("Maria Puig")).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText(/activity type/i), { target: { value: "CALL" } });
-    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: "Left a voicemail" } });
+    fireEvent.change(screen.getByLabelText(/^notes$/i), { target: { value: "Left a voicemail" } });
     fireEvent.click(screen.getByRole("button", { name: /log activity/i }));
 
     const list = screen.getByRole("list");
@@ -231,7 +275,7 @@ describe("Deal detail view", () => {
     render(<DealDetailView id="d1" />);
     await waitFor(() => expect(screen.getByText("Maria Puig")).toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText(/notes/i), { target: { value: "An earlier call, logged late" } });
+    fireEvent.change(screen.getByLabelText(/^notes$/i), { target: { value: "An earlier call, logged late" } });
     fireEvent.click(screen.getByRole("button", { name: /log activity/i }));
 
     const list = screen.getByRole("list");

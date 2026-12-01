@@ -1,5 +1,6 @@
 import { API_BASE_URL } from "./apiBaseUrl";
 import { getCsrfToken } from "./auth";
+import type { OfferStatus } from "./offers";
 
 // Mirrors the backend's CreateDealRequest fields exactly (see
 // backend/.../deal/CreateDealRequest.java). Only contactId is required
@@ -47,6 +48,9 @@ export type DealSummary = {
   expectedCloseDate: string | null;
   createdAt: string;
   updatedAt: string;
+  // The deal's current offer, if any (both null when none is logged).
+  offerStatus: OfferStatus | null;
+  offerAmount: number | null;
 };
 
 export async function fetchDeals(): Promise<DealSummary[]> {

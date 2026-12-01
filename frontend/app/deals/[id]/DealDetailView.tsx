@@ -14,6 +14,7 @@ import {
   logActivity,
   updateDeal,
 } from "../../../lib/deals";
+import OfferSection from "./OfferSection";
 
 const ACTIVITY_TYPES: ActivityType[] = ["CALL", "EMAIL", "VIEWING", "MEETING", "NOTE", "WHATSAPP"];
 const ACTIVITY_STATUSES: ActivityStatus[] = ["SCHEDULED", "COMPLETED", "CANCELLED", "NO_SHOW"];
@@ -173,6 +174,8 @@ export default function DealDetailView({ id }: { id: string }) {
       </button>
 
       {error && <p>{error}</p>}
+
+      <OfferSection deal={deal} onOfferSaved={() => fetchDeal(id).then(setDeal)} />
 
       <section>
         <h2>Activity</h2>
