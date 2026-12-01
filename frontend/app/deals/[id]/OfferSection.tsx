@@ -4,12 +4,17 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { DealDetail } from "../../../lib/deals";
 import {
+  ACCEPTED_OR_LATER,
   createOffer,
   EXIT_STATUSES,
   fetchOffer,
   formatEuro,
   Offer,
+  OFFER_STATUSES,
+  OfferStatus,
   todayForDateInput,
+  updateOffer,
+  UpdateOfferInput,
 } from "../../../lib/offers";
 
 type Props = {
@@ -48,6 +53,10 @@ export default function OfferSection({ deal, onOfferSaved }: Props) {
         <LogOfferForm dealId={deal.id} onSaved={handleSaved} onError={setError} />
       )}
       {offer && <OfferSummary offer={offer} />}
+      {offer && (
+        // Keyed on updatedAt so the form re-initialises from each saved offer.
+        <UpdateOfferForm key={offer.updatedAt} dealId={deal.id} offer={offer} onSaved={handleSaved} onError={setError} />
+      )}
       {error && <p>{error}</p>}
     </section>
   );
@@ -113,6 +122,136 @@ function LogOfferForm({
         <button type="submit">Log offer</button>
       </form>
     </>
+  );
+}
+
+function UpdateOfferForm({
+  dealId,
+  offer,
+  onSaved,
+  onError,
+}: {
+  dealId: string;
+  offer: Offer;
+  onSaved: (offer: Offer) => void;
+  onError: (message: string) => void;
+}) {
+  const [status, setStatus] = useState<OfferStatus>(offer.status);
+  const [amount, setAmount] = useState(String(offer.amount));
+  const [counterAmount, setCounterAmount] = useState(offer.counterAmount != null ? String(offer.counterAmount) : "");
+  const [notaryDate, setNotaryDate] = useState(offer.notaryDate ?? "");
+  const [statusReason, setStatusReason] = useState(offer.statusReason ?? "");
+  const [conditions, setConditions] = useState(offer.conditions ?? "");
+  const [notes, setNotes] = useState(offer.notes ?? "");
+
+  const exitSelected = EXIT_STATUSES.includes(status);
+  // The backend refuses REJECTED/WITHDRAWN once the offer is ACCEPTED or later.
+  const exitsLocked = ACCEPTED_OR_LATER.includes(offer.status);
+  const showCounter = status === "COUNTERED" || offer.counterAmount != null;
+  const showNotaryDate = status === "NOTARY_SCHEDULED" || offer.notaryDate != null;
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    // Only what differs from the loaded offer: omitted = unchanged.
+    const input: UpdateOfferInput = {};
+    if (status !== offer.status) input.status = status;
+    if (amount !== "" && Number(amount) !== offer.amount) input.amount = Number(amount);
+    if (counterAmount !== "" && Number(counterAmount) !== offer.counterAmount) {
+      input.counterAmount = Number(counterAmount);
+    }
+    if (notaryDate !== "" && notaryDate !== offer.notaryDate) input.notaryDate = notaryDate;
+    if (exitSelected && (status !== offer.status || statusReason !== (offer.statusReason ?? ""))) {
+      // The backend only reads a reason alongside an exit status, so a
+      // corrected reason on an already-REJECTED offer resends the status.
+      input.status = status;
+      input.statusReason = statusReason;
+    }
+    if (conditions !== (offer.conditions ?? "")) input.conditions = conditions;
+    if (notes !== (offer.notes ?? "")) input.notes = notes;
+    if (Object.keys(input).length === 0) return;
+
+    try {
+      onSaved(await updateOffer(dealId, input));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Could not save the offer.");
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <h3>Update offer</h3>
+
+      <label htmlFor="offerStatus">Offer status</label>
+      <select id="offerStatus" value={status} onChange={(event) => setStatus(event.target.value as OfferStatus)}>
+        {OFFER_STATUSES.map((candidate) => (
+          <option
+            key={candidate}
+            value={candidate}
+            disabled={exitsLocked && EXIT_STATUSES.includes(candidate)}
+          >
+            {candidate}
+          </option>
+        ))}
+      </select>
+
+      <label htmlFor="updateAmount">Buyer&apos;s offer (€)</label>
+      <input
+        id="updateAmount"
+        type="number"
+        min="1"
+        required
+        value={amount}
+        onChange={(event) => setAmount(event.target.value)}
+      />
+
+      {showCounter && (
+        <>
+          <label htmlFor="counterAmount">Seller&apos;s counter (€)</label>
+          <input
+            id="counterAmount"
+            type="number"
+            min="1"
+            required={status === "COUNTERED"}
+            value={counterAmount}
+            onChange={(event) => setCounterAmount(event.target.value)}
+          />
+        </>
+      )}
+
+      {showNotaryDate && (
+        <>
+          <label htmlFor="notaryDate">Notary date</label>
+          <input
+            id="notaryDate"
+            type="date"
+            required={status === "NOTARY_SCHEDULED"}
+            value={notaryDate}
+            onChange={(event) => setNotaryDate(event.target.value)}
+          />
+        </>
+      )}
+
+      {exitSelected && (
+        <>
+          <label htmlFor="statusReason">Reason</label>
+          <input
+            id="statusReason"
+            type="text"
+            required
+            value={statusReason}
+            onChange={(event) => setStatusReason(event.target.value)}
+          />
+        </>
+      )}
+
+      <label htmlFor="updateConditions">Conditions</label>
+      <textarea id="updateConditions" value={conditions} onChange={(event) => setConditions(event.target.value)} />
+
+      <label htmlFor="updateNotes">Offer notes</label>
+      <textarea id="updateNotes" value={notes} onChange={(event) => setNotes(event.target.value)} />
+
+      <button type="submit">Save</button>
+    </form>
   );
 }
 
